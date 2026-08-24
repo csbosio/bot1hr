@@ -8,13 +8,15 @@ app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-// CREDENCIALES EXCLUSIVAMENTE POR VARIABLES DE ENTORNO
+// CREDENCIALES POR VARIABLES DE ENTORNO
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID;
 
 const SYMBOLS = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT'];
 
 // --- UTILIDADES ---
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
 function formatDate(timestamp) {
   if (!timestamp) return 'N/A';
   return new Date(timestamp).toISOString().split('T')[0];
@@ -79,7 +81,7 @@ function calculateATR(klines, period = 14) {
   return atr;
 }
 
-// --- CONSULTAS Y DESCARGA HISTÓRICA EXTENDIDA (PAGINADA) ---
+// --- CONSULTAS Y DESCARGA HISTÓRICA CON PAUSA ANTI-RATE-LIMIT ---
 async function fetchKlines(symbol, interval, limit = 300) {
   const url = `https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`;
   const response = await axios.get(url);
@@ -103,6 +105,9 @@ async function fetchLongHistory(symbol, interval, targetCandles = 15000) {
       allKlines = data.concat(allKlines);
       endTime = data[0][0] - 1;
       if (data.length < limit) break;
+
+      // Pausa de 100ms entre peticiones para no saturar la API de Binance en Render
+      await sleep(100);
     } catch (e) {
       console.error(`Error descargando historial para ${symbol}:`, e.message);
       break;
@@ -175,7 +180,7 @@ function generateSignal(klines1h, index1h, klines4h, klines1d) {
   return { signal: 'HOLD', rsi: rsi1h, macro: macroBias, trend: trend4h };
 }
 
-// --- MOTOR DE BACKTEST (CAUSAL, DESGLOSE RIGUROSO DE EXPIRED Y DRAWDOWN EN %) ---
+// --- MOTOR DE BACKTEST CAUSAL ---
 function runCleanBacktest(klines1h, klines4h, klines1d, riskPerTradePercent = 1.0) {
   const trades = [];
   let inTrade = false;
@@ -243,7 +248,7 @@ function runCleanBacktest(klines1h, klines4h, klines1d, riskPerTradePercent = 1.
       continue;
     }
 
-    // Reconstrucción causal explícita del contexto i
+    // Reconstrucción causal explícita
     const slice1h = klines1h.slice(0, i + 1);
     const valid4h = klines4h.filter(k => k[6] <= current1hTime);
     const valid1d = klines1d.filter(k => k[6] <= current1hTime);
@@ -338,7 +343,7 @@ function runCleanBacktest(klines1h, klines4h, klines1d, riskPerTradePercent = 1.
   };
 }
 
-// --- ENVÍO A TELEGRAM CON DISTINCIÓN CLARA DE ENTRADAS ---
+// --- TELEGRAM ---
 async function sendTelegramAlert(message) {
   if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) return;
   try {
@@ -353,7 +358,7 @@ async function sendTelegramAlert(message) {
   }
 }
 
-// --- ENDPOINTS API ---
+// --- ENDPOINTS ---
 
 app.get('/api/test-telegram', async (req, res) => {
   try {
@@ -397,11 +402,11 @@ app.get('/api/signals', async (req, res) => {
   }
 });
 
-// BACKTEST SINGLE SYMBOL (EXTENDIDO)
+// BACKTEST INDIVIDUAL
 app.get('/api/backtest', async (req, res) => {
   try {
     const symbol = req.query.symbol || 'BTCUSDT';
-    const targetCandles = parseInt(req.query.candles) || 15000;
+    const targetCandles = parseInt(req.query.candles) || 5000;
     const riskPercent = parseFloat(req.query.risk) || 1.0;
 
     const [k1h, k4h, k1d] = await Promise.all([
@@ -423,10 +428,10 @@ app.get('/api/backtest', async (req, res) => {
   }
 });
 
-// ENDPOINT MATRIZ: PRUEBA CRUZADA MULTI-ACTIVO (BTC, ETH, SOL, BNB)
+// MATRIZ DE BACKTEST MULTI-ACTIVO
 app.get('/api/backtest-all', async (req, res) => {
   try {
-    const targetCandles = parseInt(req.query.candles) || 15000;
+    const targetCandles = parseInt(req.query.candles) || 5000;
     const riskPercent = parseFloat(req.query.risk) || 1.0;
     const comparisonResults = [];
 
@@ -453,7 +458,7 @@ app.get('/api/backtest-all', async (req, res) => {
     }
 
     res.json({
-      title: "MATRIZ DE VALIDACIÓN MULTI-ACTIVO (HISTÓRICO EXTENDIDO)",
+      title: "MATRIZ DE VALIDACIÓN MULTI-ACTIVO",
       approxDays: Math.round(targetCandles / 24),
       matrix: comparisonResults
     });
@@ -462,7 +467,7 @@ app.get('/api/backtest-all', async (req, res) => {
   }
 });
 
-// MONITOREO AUTOMÁTICO EN SEGUNDO PLANO
+// MONITOREO EN SEGUNDO PLANO
 let lastAlerts = {};
 
 async function monitorMarket() {
