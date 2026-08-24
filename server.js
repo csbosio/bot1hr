@@ -81,14 +81,14 @@ function calculateATR(klines, period = 14) {
   return atr;
 }
 
-// --- CONSULTAS Y DESCARGA HISTÓRICA CON PAUSA ANTI-RATE-LIMIT ---
+// --- CONSULTAS BINANCE ---
 async function fetchKlines(symbol, interval, limit = 300) {
   const url = `https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`;
-  const response = await axios.get(url);
+  const response = await axios.get(url, { timeout: 8000 });
   return response.data;
 }
 
-async function fetchLongHistory(symbol, interval, targetCandles = 15000) {
+async function fetchLongHistory(symbol, interval, targetCandles = 1500) {
   let allKlines = [];
   let endTime = null;
   const limit = 1000;
@@ -98,7 +98,7 @@ async function fetchLongHistory(symbol, interval, targetCandles = 15000) {
     if (endTime) url += `&endTime=${endTime}`;
 
     try {
-      const response = await axios.get(url);
+      const response = await axios.get(url, { timeout: 8000 });
       const data = response.data;
       if (!data || data.length === 0) break;
 
@@ -106,7 +106,7 @@ async function fetchLongHistory(symbol, interval, targetCandles = 15000) {
       endTime = data[0][0] - 1;
       if (data.length < limit) break;
 
-      await sleep(100);
+      await sleep(40);
     } catch (e) {
       console.error(`Error descargando historial para ${symbol}:`, e.message);
       break;
@@ -179,7 +179,7 @@ function generateSignal(klines1h, index1h, klines4h, klines1d) {
   return { signal: 'HOLD', rsi: rsi1h, macro: macroBias, trend: trend4h };
 }
 
-// --- MOTOR DE BACKTEST CAUSAL ---
+// --- MOTOR DE BACKTEST ---
 function runCleanBacktest(klines1h, klines4h, klines1d, riskPerTradePercent = 1.0) {
   const trades = [];
   let inTrade = false;
@@ -190,7 +190,6 @@ function runCleanBacktest(klines1h, klines4h, klines1d, riskPerTradePercent = 1.
   for (let i = minIndex; i < klines1h.length - 1; i++) {
     const current1hTime = klines1h[i][0];
 
-    // Evaluar salidas
     if (inTrade && activeTrade) {
       const high = parseFloat(klines1h[i][2]);
       const low = parseFloat(klines1h[i][3]);
@@ -247,7 +246,6 @@ function runCleanBacktest(klines1h, klines4h, klines1d, riskPerTradePercent = 1.
       continue;
     }
 
-    // Reconstrucción causal explícita
     const slice1h = klines1h.slice(0, i + 1);
     const valid4h = klines4h.filter(k => k[6] <= current1hTime);
     const valid1d = klines1d.filter(k => k[6] <= current1hTime);
@@ -313,10 +311,10 @@ function runCleanBacktest(klines1h, klines4h, klines1d, riskPerTradePercent = 1.
 
   const resolvedTrades = wins + losses;
   const netR = grossProfitR - grossLossR;
-  
+
   const resolvedWinRate = resolvedTrades > 0 ? ((wins / resolvedTrades) * 100).toFixed(1) : "0.0";
   const expiredRate = ((expired / totalTrades) * 100).toFixed(1);
-  
+
   const profitFactor = grossLossR > 0 ? (grossProfitR / grossLossR).toFixed(2) : grossProfitR.toFixed(2);
   const expectancyR = (netR / totalTrades).toFixed(2);
   const maxDrawdownAccountPercent = (maxDrawdownR * riskPerTradePercent).toFixed(2);
@@ -330,13 +328,13 @@ function runCleanBacktest(klines1h, klines4h, klines1d, riskPerTradePercent = 1.
     wins,
     losses,
     expired,
-    resolvedWinRate: `${resolvedWinRate}% (TP vs SL puros)`,
+    resolvedWinRate: `${resolvedWinRate}%`,
     expiredRate: `${expiredRate}%`,
     profitFactor: parseFloat(profitFactor),
-    expectancyR: `${expectancyR}R por trade`,
+    expectancyR: `${expectancyR}R`,
     netR: `${netR.toFixed(2)}R`,
     maxDrawdownR: `-${maxDrawdownR.toFixed(2)}R`,
-    maxDrawdownAccount: `-${maxDrawdownAccountPercent}% (Riesgo ${riskPerTradePercent}%/trade)`,
+    maxDrawdownAccount: `-${maxDrawdownAccountPercent}%`,
     grossProfitR: `${grossProfitR.toFixed(2)}R`,
     grossLossR: `${grossLossR.toFixed(2)}R`
   };
@@ -357,7 +355,7 @@ async function sendTelegramAlert(message) {
   }
 }
 
-// --- ENDPOINTS ---
+// --- ENDPOINTS PARA PANEL WEB Y API ---
 
 app.get('/api/test-telegram', async (req, res) => {
   try {
@@ -368,44 +366,58 @@ app.get('/api/test-telegram', async (req, res) => {
   }
 });
 
+// OBTENER SEÑALES EN VIVO (PARALELIZADO PARA EVITAR TIMEOUT)
 app.get('/api/signals', async (req, res) => {
   try {
-    const results = [];
-    for (const symbol of SYMBOLS) {
-      const [k1h, k4h, k1d] = await Promise.all([
-        fetchKlines(symbol, '1h', 200),
-        fetchKlines(symbol, '4h', 200),
-        fetchKlines(symbol, '1d', 250)
-      ]);
+    const results = await Promise.all(SYMBOLS.map(async (symbol) => {
+      try {
+        const [k1h, k4h, k1d] = await Promise.all([
+          fetchKlines(symbol, '1h', 200),
+          fetchKlines(symbol, '4h', 200),
+          fetchKlines(symbol, '1d', 250)
+        ]);
 
-      const closed1h = k1h.slice(0, -1);
-      const closed4h = k4h.slice(0, -1);
-      const closed1d = k1d.slice(0, -1);
+        const closed1h = k1h.slice(0, -1);
+        const closed4h = k4h.slice(0, -1);
+        const closed1d = k1d.slice(0, -1);
 
-      const lastIdx = closed1h.length - 1;
-      const sigData = generateSignal(closed1h, lastIdx, closed4h, closed1d);
-      const livePrice = parseFloat(k1h[k1h.length - 1][4]);
+        const lastIdx = closed1h.length - 1;
+        const sigData = generateSignal(closed1h, lastIdx, closed4h, closed1d);
+        const livePrice = parseFloat(k1h[k1h.length - 1][4]);
 
-      results.push({
-        symbol,
-        signal: sigData.signal,
-        price: livePrice,
-        rsi: sigData.rsi ? parseFloat(sigData.rsi.toFixed(1)) : 50,
-        macro: sigData.macro || 'NEUTRAL',
-        trend: sigData.trend || 'NEUTRAL'
-      });
-    }
+        return {
+          symbol,
+          signal: sigData.signal,
+          price: livePrice,
+          rsi: sigData.rsi ? parseFloat(sigData.rsi.toFixed(1)) : 50.0,
+          macro: sigData.macro || 'NEUTRAL',
+          trend: sigData.trend || 'NEUTRAL',
+          estado: 'Activo'
+        };
+      } catch (err) {
+        return {
+          symbol,
+          signal: 'HOLD',
+          price: 0,
+          rsi: 50.0,
+          macro: 'NEUTRAL',
+          trend: 'NEUTRAL',
+          estado: 'Error'
+        };
+      }
+    }));
+
     res.json(results);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
 });
 
-// BACKTEST INDIVIDUAL (CON PISO MÍNIMO DE VELAS DIARIAS PARA EMA200)
+// ENDPOINT DE BACKTEST RÁPIDO PARA EL BOTÓN WEB
 app.get('/api/backtest', async (req, res) => {
   try {
     const symbol = req.query.symbol || 'BTCUSDT';
-    const targetCandles = parseInt(req.query.candles) || 2500;
+    const targetCandles = parseInt(req.query.candles) || 1500;
     const riskPercent = parseFloat(req.query.risk) || 1.0;
 
     const dailyCandles = Math.max(350, Math.ceil(targetCandles / 24) + 200);
@@ -430,10 +442,10 @@ app.get('/api/backtest', async (req, res) => {
   }
 });
 
-// MATRIZ DE BACKTEST MULTI-ACTIVO (CON PISO MÍNIMO DE VELAS DIARIAS PARA EMA200)
+// MATRIZ MULTI-ACTIVO
 app.get('/api/backtest-all', async (req, res) => {
   try {
-    const targetCandles = parseInt(req.query.candles) || 2500;
+    const targetCandles = parseInt(req.query.candles) || 1500;
     const riskPercent = parseFloat(req.query.risk) || 1.0;
     const comparisonResults = [];
 
@@ -499,8 +511,6 @@ async function monitorMarket() {
                       `<b>Activo:</b> #${symbol.replace('USDT', '')}\n` +
                       `<b>Acción:</b> ${sigData.signal === 'BUY' ? '🟢 COMPRA (BUY)' : '🔴 VENTA (SELL)'}\n` +
                       `<b>Cierre Señal:</b> $${sigData.price}\n` +
-                      `<b>Entrada Backtest:</b> OPEN de vela siguiente\n` +
-                      `<b>Entrada Live:</b> Precio actual al ejecutar orden\n` +
                       `<b>RSI (1H):</b> ${sigData.rsi ? sigData.rsi.toFixed(1) : '-'}\n` +
                       `<b>Sesgo Macro (1D):</b> ${sigData.macro}\n` +
                       `<b>Tendencia (4H):</b> ${sigData.trend}\n\n` +
