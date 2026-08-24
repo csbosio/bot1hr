@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BotClaud TRADER PRO 1H v5.5</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; }
+    body { background-color: #0b0f19; color: #e2e8f0; padding: 15px; }
+
+    .header { text-align: center; margin-bottom: 15px; }
+    .header h1 { color: #40c057; font-size: 1.5rem; display: flex; align-items: center; justify-content: center; gap: 8px; }
+    .header .subtitle { color: #64748b; font-size: 0.72rem; margin-top: 4px; font-weight: bold; letter-spacing: 0.5px; }
+    .top-controls { display: flex; justify-content: center; gap: 12px; margin-top: 10px; }
+    .btn { background: #1e293b; color: #00d4ff; border: 1px solid #00d4ff44; padding: 8px 16px; border-radius: 20px; font-weight: bold; cursor: pointer; transition: 0.2s; font-size: 0.82rem; }
+    .btn:hover { background: #00d4ff22; }
+    .btn.active { background: #00d4ff; color: #0b0f19; }
+
+    .stats-bar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 15px; }
+    .stat-card { background: #131b2e; border: 1px solid #1e293b; border-radius: 8px; padding: 10px; text-align: center; }
+    .stat-card .label { font-size: 0.68rem; color: #64748b; font-weight: bold; text-transform: uppercase; }
+    .stat-card .value { font-size: 1.1rem; font-weight: bold; color: #40c057; margin-top: 2px; }
+
+    .main-grid { display: grid; grid-template-columns: 2fr 1.4fr 1fr; gap: 12px; }
+    @media (max-width: 1024px) { .main-grid { grid-template-columns: 1fr; } }
+
+    .card { background: #131b2e; border: 1px solid #1e293b; border-radius: 8px; padding: 12px; }
+    .card-title { font-size: 0.88rem; font-weight: bold; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; color: #f8fafc; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th, td { padding: 8px; text-align: left; border-bottom: 1px solid #1e293b; }
+    th { color: #64748b; font-size: 0.72rem; text-transform: uppercase; }
+    tr { cursor: pointer; transition: background 0.15s; }
+    tr:hover { background: rgba(255, 255, 255, 0.02); }
+    tr.selected { background: #1e293b; }
+
+    .badge { padding: 3px 8px; border-radius: 4px; font-weight: bold; font-size: 0.72rem; }
+    .badge-buy { background: #166534; color: #4ade80; }
+    .badge-sell { background: #991b1b; color: #fca5a5; }
+    .badge-hold { background: #334155; color: #94a3b8; }
+
+    .panel-row { margin-bottom: 12px; }
+    .panel-label { font-size: 0.7rem; color: #64748b; text-transform: uppercase; font-weight: bold; }
+    .panel-val { font-size: 0.9rem; font-weight: bold; color: #00d4ff; margin-top: 2px; }
+    .close-panel-btn { background: #ef444422; color: #ef4444; border: 1px solid #ef4444; padding: 2px 8px; border-radius: 4px; cursor: pointer; font-size: 0.75rem; font-weight: bold; }
+
+    .history-list { max-height: 380px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+    .history-item { background: #0f172a; padding: 8px 10px; border-radius: 6px; border-left: 3px solid #00d4ff; font-size: 0.78rem; display: flex; flex-direction: column; gap: 2px; }
+
+    .modal { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.85); display: flex; justify-content: center; align-items: center; z-index: 1000; }
+    .modal.hidden { display: none !important; }
+    .modal-content { background: #131b2e; border: 1px solid #334155; width: 92%; max-width: 550px; padding: 20px; border-radius: 10px; max-height: 85vh; overflow-y: auto; }
+    .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
+    .select-input { background: #0f172a; color: #00d4ff; border: 1px solid #334155; padding: 6px 12px; border-radius: 6px; font-weight: bold; margin-right: 8px; }
+    .run-btn { background: #40c057; color: #0b0f19; border: none; padding: 6px 14px; border-radius: 6px; font-weight: bold; cursor: pointer; }
+    
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+
+  <div class="header">
+    <h1>⚡ BotClaud TRADER PRO 1H v5.5</h1>
+    <div class="subtitle">● MOTOR V5.5 (1 HORA): FILTRO DIARIO + TENDENCIA 4H + ENTRADA 1H</div>
+    <div class="top-controls">
+      <button id="alarm-btn" class="btn" onclick="toggleAudio()">🔕 Alarma Sonora Web</button>
+      <button class="btn" onclick="openBacktestModal()">🧪 Ejecutar Backtest v5.5</button>
+    </div>
+  </div>
+
+  <div class="stats-bar">
+    <div class="stat-card">
+      <div class="label">BUY / SELL / HOLD</div>
+      <div id="signal-count" class="value">0 / 0 / 0</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">NIVELES FIJOS</div>
+      <div class="value" style="color: #00d4ff;">1R / 2R / 3R</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">SEÑALES DETECTADAS</div>
+      <div id="total-ops" class="value">0</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">HORA VIVO</div>
+      <div id="timestamp" class="value" style="color: #ff9800;">--:--:--</div>
+    </div>
+  </div>
+
+  <div class="main-grid">
+    <div class="card">
+      <div class="card-title">📊 Activos Monitorizados (Binance VIVO 1H)</div>
+      <table>
+        <thead>
+          <tr>
+            <th>Activo</th>
+            <th>TF</th>
+            <th>Señal</th>
+            <th>Precio VIVO Real</th>
+            <th>RSI</th>
+            <th>Estado</th>
+          </tr>
+        </thead>
+        <tbody id="body"></tbody>
+      </table>
+    </div>
+
+    <div id="panel" class="card hidden">
+      <div class="card-title">
+        <span>⚡ TICKET EN VIVO: <span id="panel-asset" style="color:#00d4ff;">-</span></span>
+        <button class="close-panel-btn" onclick="closeLivePanel()">✕ Cerrar</button>
+      </div>
+      
+      <div class="panel-row">
+        <div class="panel-label">FILTRO MACRO (1D)</div>
+        <div id="panel-macro" class="panel-val">Analizando...</div>
+      </div>
+
+      <div class="panel-row">
+        <div class="panel-label">TENDENCIA (4H)</div>
+        <div id="panel-trend" class="panel-val">Analizando...</div>
+      </div>
+
+      <div class="panel-row">
+        <div class="panel-label">PRECIO VIVO ACTUAL</div>
+        <div id="panel-price" class="panel-val">$0.00</div>
+      </div>
+
+      <div class="panel-row">
+        <div class="panel-label">SEÑAL GENERADA</div>
+        <div id="panel-signal-type" class="panel-val">HOLD</div>
+      </div>
+
+      <div class="panel-row">
+        <div class="panel-label">STOP LOSS FIJO</div>
+        <div id="panel-sl" class="panel-val" style="color:#ef4444;">Sin Entrada</div>
+      </div>
+
+      <div class="panel-row">
+        <div class="panel-label">TAKE PROFITS FIJOS (1R / 2R / 3R)</div>
+        <div id="panel-tp" class="panel-val" style="color:#4caf50;">Sin Entrada</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">📜 Historial de Señales (Sesión)</div>
+      <div id="history-list" class="history-list"></div>
+    </div>
+  </div>
+
+  <div id="backtest-modal" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 style="color:#00d4ff; font-size:1rem;">🧪 Backtest Multi-Timeframe</h3>
+        <button class="close-panel-btn" onclick="closeBacktestModal()">✕</button>
+      </div>
+
+      <div style="margin-bottom: 15px;">
+        <select id="backtest-symbol-select" class="select-input">
+          <option value="BTCUSDT">BTC/USDT</option>
+          <option value="ETHUSDT">ETH/USDT</option>
+          <option value="SOLUSDT">SOL/USDT</option>
+          <option value="BNBUSDT">BNB/USDT</option>
+        </select>
+        <button class="run-btn" onclick="runHistoricalBacktest()">Iniciar Backtest</button>
+      </div>
+
+      <div id="backtest-results-content" style="font-size: 0.85em; color: #cbd5e1;">
+        Selecciona un activo y haz clic en iniciar para evaluar métricas en 15m, 1h, 4h y 1d.
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

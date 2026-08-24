@@ -1,0 +1,16 @@
+{
+  "name": "botclaud-trader-backend",
+  "version": "5.5.0",
+  "description": "Backend 24/7 para BotClaud TRADER PRO",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "node-cron": "^3.0.3"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
