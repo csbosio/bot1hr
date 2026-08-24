@@ -106,7 +106,6 @@ async function fetchLongHistory(symbol, interval, targetCandles = 15000) {
       endTime = data[0][0] - 1;
       if (data.length < limit) break;
 
-      // Pausa de 100ms entre peticiones para no saturar la API de Binance en Render
       await sleep(100);
     } catch (e) {
       console.error(`Error descargando historial para ${symbol}:`, e.message);
@@ -402,17 +401,20 @@ app.get('/api/signals', async (req, res) => {
   }
 });
 
-// BACKTEST INDIVIDUAL
+// BACKTEST INDIVIDUAL (CON PISO MÍNIMO DE VELAS DIARIAS PARA EMA200)
 app.get('/api/backtest', async (req, res) => {
   try {
     const symbol = req.query.symbol || 'BTCUSDT';
-    const targetCandles = parseInt(req.query.candles) || 5000;
+    const targetCandles = parseInt(req.query.candles) || 2500;
     const riskPercent = parseFloat(req.query.risk) || 1.0;
+
+    const dailyCandles = Math.max(350, Math.ceil(targetCandles / 24) + 200);
+    const h4Candles = Math.max(150, Math.ceil(targetCandles / 4) + 50);
 
     const [k1h, k4h, k1d] = await Promise.all([
       fetchLongHistory(symbol, '1h', targetCandles),
-      fetchLongHistory(symbol, '4h', Math.ceil(targetCandles / 4)),
-      fetchLongHistory(symbol, '1d', Math.ceil(targetCandles / 24))
+      fetchLongHistory(symbol, '4h', h4Candles),
+      fetchLongHistory(symbol, '1d', dailyCandles)
     ]);
 
     const report = runCleanBacktest(k1h, k4h, k1d, riskPercent);
@@ -428,18 +430,21 @@ app.get('/api/backtest', async (req, res) => {
   }
 });
 
-// MATRIZ DE BACKTEST MULTI-ACTIVO
+// MATRIZ DE BACKTEST MULTI-ACTIVO (CON PISO MÍNIMO DE VELAS DIARIAS PARA EMA200)
 app.get('/api/backtest-all', async (req, res) => {
   try {
-    const targetCandles = parseInt(req.query.candles) || 5000;
+    const targetCandles = parseInt(req.query.candles) || 2500;
     const riskPercent = parseFloat(req.query.risk) || 1.0;
     const comparisonResults = [];
+
+    const dailyCandles = Math.max(350, Math.ceil(targetCandles / 24) + 200);
+    const h4Candles = Math.max(150, Math.ceil(targetCandles / 4) + 50);
 
     for (const symbol of SYMBOLS) {
       const [k1h, k4h, k1d] = await Promise.all([
         fetchLongHistory(symbol, '1h', targetCandles),
-        fetchLongHistory(symbol, '4h', Math.ceil(targetCandles / 4)),
-        fetchLongHistory(symbol, '1d', Math.ceil(targetCandles / 24))
+        fetchLongHistory(symbol, '4h', h4Candles),
+        fetchLongHistory(symbol, '1d', dailyCandles)
       ]);
 
       const report = runCleanBacktest(k1h, k4h, k1d, riskPercent);
