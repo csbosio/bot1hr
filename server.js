@@ -81,7 +81,7 @@ function calculateATR(klines, period = 14) {
   return atr;
 }
 
-// --- CONSULTAS BINANCE ---
+// --- CONSULTAS Y DESCARGA BINANCE ---
 async function fetchKlines(symbol, interval, limit = 300) {
   const url = `https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`;
   const response = await axios.get(url, { timeout: 8000 });
@@ -98,7 +98,7 @@ async function fetchLongHistory(symbol, interval, targetCandles = 1500) {
     if (endTime) url += `&endTime=${endTime}`;
 
     try {
-      const response = await axios.get(url, { timeout: 8000 });
+      const response = await axios.get(url, { timeout: 10000 });
       const data = response.data;
       if (!data || data.length === 0) break;
 
@@ -106,7 +106,7 @@ async function fetchLongHistory(symbol, interval, targetCandles = 1500) {
       endTime = data[0][0] - 1;
       if (data.length < limit) break;
 
-      await sleep(40);
+      await sleep(30);
     } catch (e) {
       console.error(`Error descargando historial para ${symbol}:`, e.message);
       break;
@@ -179,7 +179,7 @@ function generateSignal(klines1h, index1h, klines4h, klines1d) {
   return { signal: 'HOLD', rsi: rsi1h, macro: macroBias, trend: trend4h };
 }
 
-// --- MOTOR DE BACKTEST ---
+// --- MOTOR DE BACKTEST CAUSAL (PRECISIÓN FLOTANTE PURA) ---
 function runCleanBacktest(klines1h, klines4h, klines1d, riskPerTradePercent = 1.0) {
   const trades = [];
   let inTrade = false;
@@ -190,6 +190,7 @@ function runCleanBacktest(klines1h, klines4h, klines1d, riskPerTradePercent = 1.
   for (let i = minIndex; i < klines1h.length - 1; i++) {
     const current1hTime = klines1h[i][0];
 
+    // Evaluar salidas
     if (inTrade && activeTrade) {
       const high = parseFloat(klines1h[i][2]);
       const low = parseFloat(klines1h[i][3]);
@@ -237,7 +238,7 @@ function runCleanBacktest(klines1h, klines4h, klines1d, riskPerTradePercent = 1.
           entryPrice: activeTrade.entryPrice,
           exitPrice: exitPrice,
           result: exitType,
-          r: parseFloat(rResult.toFixed(2)),
+          r: rResult, // Precisión flotante interna sin redondear
           durationCandles: i - activeTrade.entryIndex
         });
         inTrade = false;
@@ -246,6 +247,7 @@ function runCleanBacktest(klines1h, klines4h, klines1d, riskPerTradePercent = 1.
       continue;
     }
 
+    // Reconstrucción causal explícita
     const slice1h = klines1h.slice(0, i + 1);
     const valid4h = klines4h.filter(k => k[6] <= current1hTime);
     const valid1d = klines1d.filter(k => k[6] <= current1hTime);
@@ -290,6 +292,7 @@ function runCleanBacktest(klines1h, klines4h, klines1d, riskPerTradePercent = 1.
   let grossProfitR = 0, grossLossR = 0;
   let cumR = 0, peakR = 0, maxDrawdownR = 0;
 
+  // Cálculo acumulativo con precisión flotante total
   trades.forEach(t => {
     cumR += t.r;
     if (cumR > peakR) peakR = cumR;
@@ -322,6 +325,7 @@ function runCleanBacktest(klines1h, klines4h, klines1d, riskPerTradePercent = 1.
   const startDate = formatDate(klines1h[0][0]);
   const endDate = formatDate(klines1h[klines1h.length - 1][0]);
 
+  // Formateo visual a 2 decimales solo en la presentación final
   return {
     period: `${startDate} -> ${endDate}`,
     totalTrades,
@@ -355,7 +359,7 @@ async function sendTelegramAlert(message) {
   }
 }
 
-// --- ENDPOINTS PARA PANEL WEB Y API ---
+// --- ENDPOINTS ---
 
 app.get('/api/test-telegram', async (req, res) => {
   try {
@@ -366,7 +370,6 @@ app.get('/api/test-telegram', async (req, res) => {
   }
 });
 
-// OBTENER SEÑALES EN VIVO (PARALELIZADO PARA EVITAR TIMEOUT)
 app.get('/api/signals', async (req, res) => {
   try {
     const results = await Promise.all(SYMBOLS.map(async (symbol) => {
@@ -413,7 +416,7 @@ app.get('/api/signals', async (req, res) => {
   }
 });
 
-// ENDPOINT DE BACKTEST RÁPIDO PARA EL BOTÓN WEB
+// BACKTEST INDIVIDUAL (Predeterminado 1.500 velas para la web, admite hasta 15.000 via URL)
 app.get('/api/backtest', async (req, res) => {
   try {
     const symbol = req.query.symbol || 'BTCUSDT';
@@ -442,7 +445,7 @@ app.get('/api/backtest', async (req, res) => {
   }
 });
 
-// MATRIZ MULTI-ACTIVO
+// MATRIZ MULTI-ACTIVO (Predeterminado 1.500 velas para la web, admite hasta 15.000 via URL)
 app.get('/api/backtest-all', async (req, res) => {
   try {
     const targetCandles = parseInt(req.query.candles) || 1500;
